@@ -1,0 +1,61 @@
+# Sketch for Kubernetes. Not applied to a cluster by the author.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shopflow-orders
+  labels:
+    app: shopflow-orders
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: shopflow-orders
+  template:
+    metadata:
+      labels:
+        app: shopflow-orders
+    spec:
+      terminationGracePeriodSeconds: 40
+      containers:
+        - name: orders
+          image: registry.example.com/shopflow-orders:1.0.0
+          ports:
+            - containerPort: 8081
+          env:
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            # Standard OpenTelemetry variables. Spring Boot maps them when
+            # management.opentelemetry.map-environment-variables is true (the default).
+            - name: OTEL_SERVICE_NAME
+              value: shopflow-orders
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "deployment.environment.name=production,service.version=1.0.0,k8s.pod.name=$(POD_NAME)"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://$(NODE_IP):4318"
+            - name: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+              value: "0.1"
+            - name: SERVER_SHUTDOWN
+              value: graceful
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8081
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8081
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 768Mi

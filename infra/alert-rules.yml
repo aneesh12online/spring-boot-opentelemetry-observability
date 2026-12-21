@@ -1,0 +1,59 @@
+groups:
+  - name: shopflow-business
+    rules:
+      - alert: HighOrderRejectionRate
+        expr: |
+          sum(rate(shopflow_orders_total{outcome="rejected"}[5m]))
+            / sum(rate(shopflow_orders_total[5m])) > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 20% of orders were rejected for 10 minutes"
+          runbook: "Check the payments dashboard, then the payment provider status page."
+
+      - alert: OrderMetricsMissing
+        # With push-based metrics a crashed service just stops sending.
+        # This fires when no order counter has been seen for 10 minutes.
+        expr: absent_over_time(shopflow_orders_total[10m])
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "No order metrics received for 10 minutes"
+
+  - name: shopflow-slo
+    rules:
+      # Error ratio of POST /orders for the 5-minute and 1-hour windows.
+      - record: shopflow:orders_error_ratio:rate5m
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="shopflow-orders",uri="/orders",status=~"5.."}[5m]))
+            / sum(rate(http_server_requests_seconds_count{job="shopflow-orders",uri="/orders"}[5m]))
+      - record: shopflow:orders_error_ratio:rate1h
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="shopflow-orders",uri="/orders",status=~"5.."}[1h]))
+            / sum(rate(http_server_requests_seconds_count{job="shopflow-orders",uri="/orders"}[1h]))
+
+      # SLO 99.5% means an error budget of 0.005. A burn rate of 14.4 spends
+      # 2% of a 30-day budget in one hour. Both windows must agree before paging.
+      - alert: OrdersErrorBudgetFastBurn
+        expr: |
+          shopflow:orders_error_ratio:rate5m > (14.4 * 0.005)
+            and shopflow:orders_error_ratio:rate1h > (14.4 * 0.005)
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "Order errors are burning the 30-day error budget 14x too fast"
+
+  - name: shopflow-latency
+    rules:
+      - alert: HighHttpServerLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, job) (rate(http_server_requests_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "p95 latency above 1s on {{ $labels.job }}"
